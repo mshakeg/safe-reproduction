@@ -1,4 +1,4 @@
-import Safe, { EthersAdapter, PREDETERMINED_SALT_NONCE, SafeAccountConfig, SafeFactory, EthSafeSignature } from "@safe-global/protocol-kit";
+import Safe, { EthersAdapter, PREDETERMINED_SALT_NONCE, SafeAccountConfig, SafeFactory } from "@safe-global/protocol-kit";
 import SafeApiKit from "@safe-global/api-kit";
 import { MetaTransactionData, SafeSignature, SafeTransaction, SafeTransactionDataPartial } from "@safe-global/safe-core-sdk-types";
 
@@ -12,9 +12,7 @@ import { SAFE_TRANSACTION_SERVICES, contractNetworks } from "./config";
 import { SupportedChainId } from "../chains";
 import { isNetworkHardhat, multiply, overestimateGasLimit, sleep } from "../utils";
 import { DYSFUNCTIONAL_GAS_ESTIMATION, GAS_REFUND_FRACTION, MAX_GAS_PER_TRANSACTION } from "../config";
-import { EventDecoder } from "../decoder";
 import { IGnosisSafe, IGnosisSafe__factory, ISimulateTxAccessor, ISimulateTxAccessor__factory } from "../../../../types";
-import { HardwareWalletWebInterface } from "../hardware-wallet-web-interface";
 
 function decodeRevertData(revertData: string) {
   if (revertData && revertData.length >= 194) {
@@ -305,9 +303,8 @@ export class SafeManager {
               gasLimit: overestimatedTotalGas
             });
             const safeRc = await safeTx.wait();
-            const decodedLogs = await EventDecoder.decodeLogs(safeRc.logs);
             console.log(`\n - - - - SIMULATED LOGS(${index}):`);
-            console.log(decodedLogs);
+            console.log(safeRc.logs);
           }
 
           // Add the individual gas estimate to the total
@@ -350,9 +347,8 @@ export class SafeManager {
             gasLimit: overestimatedGas
           });
           const safeRc = await safeTx.wait();
-          const decodedLogs = await EventDecoder.decodeLogs(safeRc.logs);
           console.log(`\n - - - - SIMULATED LOGS:`);
-          console.log(decodedLogs);
+          console.log(safeRc.logs);
         }
 
         return overestimatedGas;
@@ -477,50 +473,6 @@ export class SafeManager {
     const safe = this.getInitializedSafe();
     const safeTxHash = await safe.getTransactionHash(safeTransaction);
 
-          // Check if hardware wallet should be used
-      const useHardwareWallet = process.env.HARDWARE_MODE === 'true';
-
-      if (useHardwareWallet) {
-        console.log("Using hardware wallet for transaction signing...");
-
-        const webInterface = HardwareWalletWebInterface.getInstance();
-        await webInterface.start();
-        await webInterface.openChrome();
-
-        const chainId = await this.ethAdapter.getChainId();
-
-        const { signature, address } = await webInterface.signSafeTransaction(
-          this.safeAddress,
-          chainId,
-          safeTransaction.data
-        );
-
-        const signerAddress = ethers.utils.getAddress(address);
-        console.log(`Using hardware wallet address: ${signerAddress}`);
-
-        const isSignerOwner = await safe.isOwner(signerAddress);
-        if (!isSignerOwner) {
-          console.warn(yellow(`WARNING: ${signerAddress} is not listed as a Safe owner. The signature will be attached, but proposal/submission may fail.`));
-        }
-
-        // Create a proper signature object for the hardware wallet using EthSafeSignature
-        const hardwareWalletSafeSignature = new EthSafeSignature(signerAddress, signature);
-
-      console.log(blue('Hardware wallet signature:'), {
-        safeSignature: hardwareWalletSafeSignature,
-        safe: this.safeAddress,
-        safeTxHash,
-        data: safeTransaction.data,
-      });
-
-      safeTransaction.addSignature(hardwareWalletSafeSignature);
-
-      return {
-        safeTxHash,
-        safeSignature: hardwareWalletSafeSignature,
-      };
-    }
-
     const safeSignature = await safe.signTransactionHash(safeTxHash);
     const signerAddress = await this.signer.getAddress();
     const isSignerOwner = await safe.isOwner(signerAddress);
@@ -631,11 +583,6 @@ export class SafeManager {
       const contractReceipt = await txResponse.transactionResponse?.wait();
       const transactionHash = contractReceipt?.transactionHash;
       console.log(green(`SafeTx Executed; txHash: ${transactionHash}`));
-      // - - - decode and log events - - -
-      const logs = contractReceipt?.logs!;
-      const decodedLogs = await EventDecoder.decodeLogs(logs);
-      console.log(`\n - - - - Safe Tx LOGS:`);
-      console.log(decodedLogs);
       return transactionHash;
     } else {
       console.log("Transaction invalid. Transaction was not executed.");
